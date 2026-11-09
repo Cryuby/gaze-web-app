@@ -9,8 +9,10 @@ font = "sans serif"
 gatherUsageStats = false
 
 [server]
-# Streamlit's own default is 200MB. Raised, but kept well under the local desktop
-# version's 8000MB -- this free-tier cloud container has limited RAM/disk, so a
-# multi-GB upload is likely to fail or time out here even with the cap raised.
-# Clinicians should trim/compress long videos before uploading.
-maxUploadSize = 1000
+# Streamlit's own default is 200MB. Kept well under the local desktop version's
+# 8000MB cap, and under the free-tier container's own RAM ceiling (community-reported
+# ~1-2.7GB total, shared with the already-loaded torch/ultralytics/opencv process) --
+# Streamlit buffers the whole upload into that same RAM, so a bigger cap risks an
+# "Oh no" crash rather than just a slow upload. Users should trim/compress long
+# videos before uploading if they hit this limit.
+maxUploadSize = 500
