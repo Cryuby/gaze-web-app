@@ -14,6 +14,14 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "gaze_tool"))
 
+# Many hosts 403 the default python-requests/ffmpeg User-Agent as basic bot defense (confirmed
+# via live testing: a plain request got 403, the same request with this header got 200). Set
+# before cv2 (imported transitively via stream/grounding below) ever opens a network URL, since
+# ffmpeg's network option appears to be fixed at its first use in the process.
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", f"headers;User-Agent: {BROWSER_UA}\r\n")
+
 import streamlit as st
 
 # Streamlit Cloud secrets (set in the app's dashboard, never committed to the repo)
@@ -67,7 +75,7 @@ def fetch_video_url(url):
     with st.spinner("Downloading video from URL..."):
         direct_url = resolve_source(url)
         dest = UPLOAD_DIR / f"url_{key}.mp4"
-        with requests.get(direct_url, stream=True, timeout=30) as r:
+        with requests.get(direct_url, stream=True, timeout=30, headers={"User-Agent": BROWSER_UA}) as r:
             r.raise_for_status()
             with open(dest, "wb") as f:
                 for chunk in r.iter_content(chunk_size=1 << 20):
@@ -322,46 +330,3 @@ with st.container(border=True):
             run_stream_analysis(live_url, "live_preview", live_instruction, duration_s=live_duration,
                                  fps_stride_s=1.0, realtime=True, on_update=on_update)
 
-    # ponytail: temporary diagnostic to pin down why cv2.VideoCapture can't open a remote URL
-    # on this host -- remove once the root cause is found and fixed.
-    if st.button("Diagnose video networking"):
-        import cv2, requests
-        test_url = "https://www.w3schools.com/html/mov_bbb.mp4"
-        st.text("cv2 build info (FFMPEG section):")
-        build_info = cv2.getBuildInformation()
-        ffmpeg_lines = [l for l in build_info.splitlines() if "FFMPEG" in l or "GStreamer" in l]
-        st.code("\n".join(ffmpeg_lines) or "(no FFMPEG/GStreamer lines found)")
-
-        st.text(f"requests.get({test_url}, stream=True):")
-        try:
-            r = requests.get(test_url, stream=True, timeout=10)
-            chunk = next(r.iter_content(chunk_size=1024))
-            st.code(f"status={r.status_code} first_chunk_bytes={len(chunk)}")
-        except Exception as e:
-            st.code(f"FAILED: {type(e).__name__}: {e}")
-
-        st.text(f"cv2.VideoCapture({test_url}) default backend:")
-        cap = cv2.VideoCapture(test_url)
-        st.code(f"isOpened={cap.isOpened()}")
-        cap.release()
-
-        st.text(f"cv2.VideoCapture({test_url}, cv2.CAP_FFMPEG) explicit backend:")
-        cap2 = cv2.VideoCapture(test_url, cv2.CAP_FFMPEG)
-        st.code(f"isOpened={cap2.isOpened()}")
-        cap2.release()
-
-        UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-        st.text(f"requests.get with a browser User-Agent header:")
-        try:
-            r = requests.get(test_url, stream=True, timeout=10, headers={"User-Agent": UA})
-            chunk = next(r.iter_content(chunk_size=1024))
-            st.code(f"status={r.status_code} first_chunk_bytes={len(chunk)}")
-        except Exception as e:
-            st.code(f"FAILED: {type(e).__name__}: {e}")
-
-        st.text("cv2.VideoCapture with OPENCV_FFMPEG_CAPTURE_OPTIONS User-Agent header:")
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = f"headers;User-Agent: {UA}\r\n"
-        cap3 = cv2.VideoCapture(test_url, cv2.CAP_FFMPEG)
-        st.code(f"isOpened={cap3.isOpened()}")
-        cap3.release()
-        del os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"]
