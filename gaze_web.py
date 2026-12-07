@@ -349,3 +349,19 @@ with st.container(border=True):
         cap2 = cv2.VideoCapture(test_url, cv2.CAP_FFMPEG)
         st.code(f"isOpened={cap2.isOpened()}")
         cap2.release()
+
+        UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+        st.text(f"requests.get with a browser User-Agent header:")
+        try:
+            r = requests.get(test_url, stream=True, timeout=10, headers={"User-Agent": UA})
+            chunk = next(r.iter_content(chunk_size=1024))
+            st.code(f"status={r.status_code} first_chunk_bytes={len(chunk)}")
+        except Exception as e:
+            st.code(f"FAILED: {type(e).__name__}: {e}")
+
+        st.text("cv2.VideoCapture with OPENCV_FFMPEG_CAPTURE_OPTIONS User-Agent header:")
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = f"headers;User-Agent: {UA}\r\n"
+        cap3 = cv2.VideoCapture(test_url, cv2.CAP_FFMPEG)
+        st.code(f"isOpened={cap3.isOpened()}")
+        cap3.release()
+        del os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"]
