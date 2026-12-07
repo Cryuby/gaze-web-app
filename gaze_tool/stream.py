@@ -39,7 +39,7 @@ BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 
 
-def resolve_source(source):
+def resolve_source(source, cookiefile=None):
     """Local file path as-is; otherwise resolve via yt-dlp to a single, cv2-readable stream
     URL -- works the same way for a plain YouTube upload or an actual live stream.
 
@@ -47,12 +47,19 @@ def resolve_source(source):
     DASH video-only/audio-only streams) -- "best" would need an actual ffmpeg download+merge,
     not a URL cv2 can stream directly. We only need the pixels for detection, so a
     video-only stream is enough; prefer a direct https URL over an HLS (m3u8) manifest for
-    the most reliable cv2 playback."""
+    the most reliable cv2 playback.
+
+    cookiefile (a Netscape-format cookies.txt path), if given, is passed to yt-dlp so the
+    resolve request looks like a logged-in browser -- YouTube's bot-detection on hosts like
+    Streamlit Cloud's datacenter IPs is harsher for anonymous requests than for cookied ones."""
     if Path(source).exists():
         return str(source)
     import yt_dlp
     fmt = "bestvideo[protocol^=https]/bestvideo/best[protocol^=https]/best"
-    with yt_dlp.YoutubeDL({"format": fmt, "quiet": True}) as ydl:
+    opts = {"format": fmt, "quiet": True}
+    if cookiefile:
+        opts["cookiefile"] = cookiefile
+    with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(source, download=False)
         return info["url"]
 
@@ -76,7 +83,8 @@ def _download_prefix(url, max_download_s):
     return tmp.name
 
 
-def iter_frames(source, fps_stride_s=1.0, realtime=True, max_width=1280, max_download_s=None):
+def iter_frames(source, fps_stride_s=1.0, realtime=True, max_width=1280, max_download_s=None,
+                 cookiefile=None):
     """Yields (frame_id, t_s, frame) sampled every fps_stride_s. When realtime, paces
     playback to wall-clock time instead of reading as fast as possible -- the point is to
     prove detection can keep up with how fast frames actually arrive from a live feed (if
@@ -85,12 +93,23 @@ def iter_frames(source, fps_stride_s=1.0, realtime=True, max_width=1280, max_dow
     Frames wider than max_width are downscaled before being handed to the caller, same
     reasoning as scene_description.prepare_video_for_analysis: YOLO-World on a raw
     5760x2880 VR frame takes ~2s, far slower than any real playback rate, while a
-    downscaled frame is the only way detection can plausibly keep pace live."""
+    downscaled frame is the only way detection can plausibly keep pace live.
+
+    A plain integer source (e.g. "0") is a local capture device index instead of a URL/file --
+    this is the actual plug-in point for a real VR headset: no headset we found exposes video
+    over a documented streaming API, but every one of them can be screen-cast or HDMI-captured
+    into a regular OS video device (an OBS Virtual Camera, a USB HDMI capture card, Meta Quest
+    Developer Hub's cast window captured the same way) -- which cv2 opens exactly like a
+    webcam. Only works when this runs on the same machine the device is plugged into, i.e. the
+    clinician's local desktop run, not the hosted Streamlit Cloud version."""
     import cv2
-    resolved = resolve_source(source)
-    local_path = resolved
-    if not Path(source).exists():
-        local_path = _download_prefix(resolved, max_download_s)
+    if str(source).isdigit():
+        local_path = int(source)
+    else:
+        resolved = resolve_source(source, cookiefile)
+        local_path = resolved
+        if not Path(source).exists():
+            local_path = _download_prefix(resolved, max_download_s)
     cap = cv2.VideoCapture(local_path)
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video source (cv2.VideoCapture failed to open): {local_path}")
@@ -135,7 +154,7 @@ def synthetic_gaze_point(rng, state):
 
 
 def run_stream_analysis(source, scene, instruction, duration_s=30, fps_stride_s=1.0,
-                         realtime=True, seed=None, on_update=None):
+                         realtime=True, seed=None, on_update=None, cookiefile=None):
     """Live PoC: paces a video source frame-by-frame, runs YOLO-World detection plus a
     synthetic gaze point per processed frame, and reports the running metric after every
     frame -- the same detection/matching/metrics code analyze.py uses for a recorded
@@ -161,7 +180,8 @@ def run_stream_analysis(source, scene, instruction, duration_s=30, fps_stride_s=
     t_start = datetime.now()
     scale_x = scale_y = None
 
-    for frame_id, t_s, frame in iter_frames(source, fps_stride_s, realtime, max_download_s=duration_s + 5):
+    for frame_id, t_s, frame in iter_frames(source, fps_stride_s, realtime,
+                                             max_download_s=duration_s + 5, cookiefile=cookiefile):
         if t_s > duration_s:
             break
         if scale_x is None:
@@ -195,7 +215,9 @@ def run_stream_analysis(source, scene, instruction, duration_s=30, fps_stride_s=
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--source", required=True, help="Local video file path or a YouTube URL")
+    ap.add_argument("--source", required=True,
+                     help="Local video file path, a YouTube/direct video URL, or a local "
+                          "capture device index (e.g. 0) for a live headset feed")
     ap.add_argument("--scene", required=True, help="Arbitrary scene label for this run")
     ap.add_argument("--instruction", required=True)
     ap.add_argument("--duration", type=float, default=30.0, help="Seconds to run before stopping")
@@ -203,6 +225,7 @@ if __name__ == "__main__":
     ap.add_argument("--no-realtime", action="store_true",
                      help="Process as fast as possible instead of pacing to wall-clock time")
     ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--cookies", help="Netscape-format cookies.txt for yt-dlp (helps with YouTube bot checks)")
     args = ap.parse_args()
     run_stream_analysis(args.source, args.scene, args.instruction, args.duration,
-                         args.fps_stride, not args.no_realtime, args.seed)
+                         args.fps_stride, not args.no_realtime, args.seed, cookiefile=args.cookies)

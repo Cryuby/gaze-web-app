@@ -25,6 +25,18 @@ try:
 except Exception:
     pass
 
+# Same bridge, for a YouTube cookies.txt (Netscape format) pasted into the app's secrets --
+# YouTube's bot-detection is harsher for anonymous requests from a datacenter IP (which is
+# what Streamlit Cloud has) than for ones carrying a logged-in session's cookies. yt-dlp wants
+# a file path, not the raw text, so write it out once per process instead of per request.
+YOUTUBE_COOKIEFILE = None
+try:
+    if "YOUTUBE_COOKIES" in st.secrets:
+        YOUTUBE_COOKIEFILE = str(Path(tempfile.gettempdir()) / "youtube_cookies.txt")
+        Path(YOUTUBE_COOKIEFILE).write_text(st.secrets["YOUTUBE_COOKIES"])
+except Exception:
+    pass
+
 import hashlib
 
 from analyze import run_analysis
@@ -64,7 +76,7 @@ def fetch_video_url(url):
     if existing:
         return existing[0]
     with st.spinner("Downloading video from URL..."):
-        direct_url = resolve_source(url)
+        direct_url = resolve_source(url, YOUTUBE_COOKIEFILE)
         dest = UPLOAD_DIR / f"url_{key}.mp4"
         with requests.get(direct_url, stream=True, timeout=30, headers={"User-Agent": BROWSER_UA}) as r:
             r.raise_for_status()
@@ -307,7 +319,8 @@ with st.container(border=True):
                "is a synthetic fixation/saccade walk -- this proves the live video + detection path works, "
                "not a real gaze result.")
     live_url = st.text_input("Live stream URL", key="live_url",
-                              placeholder="YouTube live URL or a direct stream URL")
+                              placeholder="YouTube live URL, a direct stream URL, or a local "
+                                           "capture device index (e.g. 0) if running on your own machine")
     live_instruction = st.text_input("What to look for", key="live_instruction",
                                       placeholder="e.g. how many times did they look at a person")
     live_duration = st.slider("Preview duration (seconds)", 5, 60, 20)
@@ -319,5 +332,6 @@ with st.container(border=True):
 
         with st.spinner("Running live preview..."):
             run_stream_analysis(live_url, "live_preview", live_instruction, duration_s=live_duration,
-                                 fps_stride_s=1.0, realtime=True, on_update=on_update)
+                                 fps_stride_s=1.0, realtime=True, on_update=on_update,
+                                 cookiefile=YOUTUBE_COOKIEFILE)
 
