@@ -29,7 +29,7 @@ import hashlib
 
 from analyze import run_analysis
 from gaze_matching import SCENE_DIR, VR_PHASE_DIR, load_box_table, load_gaze
-from stream import run_stream_analysis
+from stream import run_stream_analysis, resolve_source
 
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "gaze_tool_uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -50,21 +50,29 @@ def save_upload(uploaded_file):
 
 def fetch_video_url(url):
     """Downloads a saved (VOD) video URL -- a YouTube link or a direct video URL -- to a
-    local file via yt-dlp, keyed by a hash of the URL so re-running an instruction doesn't
-    re-download. A local file (not a streamed URL) is what the rest of this pipeline
-    expects anyway, and a raw stream URL can expire mid-analysis for a long video."""
-    import yt_dlp
+    local file, keyed by a hash of the URL so re-running an instruction doesn't re-download.
+    A local file (not a streamed URL) is what the rest of this pipeline expects anyway, and
+    a raw stream URL can expire mid-analysis for a long video.
+
+    Resolves the direct URL via stream.resolve_source (same path the live preview uses) and
+    streams it to disk with requests, instead of yt-dlp's own downloader -- on Streamlit
+    Cloud's IP, yt-dlp's downloader got an HTTPError (403) actually fetching YouTube video
+    bytes, while opening the same resolved URL directly (as cv2 does for the live preview)
+    worked fine."""
+    import requests
     key = hashlib.sha1(url.encode()).hexdigest()[:16]
     existing = list(UPLOAD_DIR.glob(f"url_{key}.*"))
     if existing:
         return existing[0]
-    opts = {"format": "bestvideo[ext=mp4]/bestvideo/best",
-            "outtmpl": str(UPLOAD_DIR / f"url_{key}.%(ext)s"), "quiet": True}
     with st.spinner("Downloading video from URL..."):
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
-    matches = list(UPLOAD_DIR.glob(f"url_{key}.*"))
-    return matches[0] if matches else None
+        direct_url = resolve_source(url)
+        dest = UPLOAD_DIR / f"url_{key}.mp4"
+        with requests.get(direct_url, stream=True, timeout=30) as r:
+            r.raise_for_status()
+            with open(dest, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1 << 20):
+                    f.write(chunk)
+    return dest
 
 PARTICIPANTS = {
     "Participant 1 (ASD group)": VR_PHASE_DIR / "1" / "Participant 1 Eye tracking data.csv",

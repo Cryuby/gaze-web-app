@@ -20,3 +20,4 @@ twelvelabs
 # ModuleNotFoundError deep inside ultralytics/nn/text_model.py.
 git+https://github.com/openai/CLIP.git
 yt-dlp
+requests
