@@ -61,7 +61,10 @@ def iter_frames(source, fps_stride_s=1.0, realtime=True, max_width=1280):
     5760x2880 VR frame takes ~2s, far slower than any real playback rate, while a
     downscaled frame is the only way detection can plausibly keep pace live."""
     import cv2
-    cap = cv2.VideoCapture(resolve_source(source))
+    resolved = resolve_source(source)
+    cap = cv2.VideoCapture(resolved)
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video source (cv2.VideoCapture failed to open): {resolved}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     step = max(1, round(fps * fps_stride_s))
     # cap.grab() (decode-free skip) was tried here to avoid decoding every intermediate
