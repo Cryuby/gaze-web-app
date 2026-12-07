@@ -18,6 +18,7 @@ Example:
 """
 import random
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,6 +31,12 @@ from gaze_matching import VIDEO_W, VIDEO_H, build_index
 from grounding import load_yolo_world, detect_frame
 from instruction import parse_instruction
 from metrics import target_proportion, extract_episodes, episode_summary
+
+# Many hosts 403 the default python-requests/ffmpeg User-Agent as basic bot defense (confirmed
+# via live testing on the deployed app: a plain request got 403, the same request with this
+# header got 200).
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 
 
 def resolve_source(source):
@@ -50,7 +57,26 @@ def resolve_source(source):
         return info["url"]
 
 
-def iter_frames(source, fps_stride_s=1.0, realtime=True, max_width=1280):
+def _download_prefix(url, max_download_s):
+    """Downloads up to max_download_s worth of wall-clock download time from url (with a
+    browser User-Agent, since the default one gets 403'd) to a local temp file, and returns
+    its path. cv2.VideoCapture can't open a remote URL directly in some hosting environments
+    (confirmed: it fails even with the same User-Agent that fixes a plain `requests` call) --
+    but it opens a local file fine, so download first and read that instead."""
+    import requests
+    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
+    t0 = time.monotonic()
+    with requests.get(url, stream=True, timeout=30, headers={"User-Agent": BROWSER_UA}) as r:
+        r.raise_for_status()
+        for chunk in r.iter_content(chunk_size=1 << 20):
+            tmp.write(chunk)
+            if max_download_s and time.monotonic() - t0 > max_download_s:
+                break
+    tmp.close()
+    return tmp.name
+
+
+def iter_frames(source, fps_stride_s=1.0, realtime=True, max_width=1280, max_download_s=None):
     """Yields (frame_id, t_s, frame) sampled every fps_stride_s. When realtime, paces
     playback to wall-clock time instead of reading as fast as possible -- the point is to
     prove detection can keep up with how fast frames actually arrive from a live feed (if
@@ -62,9 +88,12 @@ def iter_frames(source, fps_stride_s=1.0, realtime=True, max_width=1280):
     downscaled frame is the only way detection can plausibly keep pace live."""
     import cv2
     resolved = resolve_source(source)
-    cap = cv2.VideoCapture(resolved)
+    local_path = resolved
+    if not Path(source).exists():
+        local_path = _download_prefix(resolved, max_download_s)
+    cap = cv2.VideoCapture(local_path)
     if not cap.isOpened():
-        raise RuntimeError(f"Could not open video source (cv2.VideoCapture failed to open): {resolved}")
+        raise RuntimeError(f"Could not open video source (cv2.VideoCapture failed to open): {local_path}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     step = max(1, round(fps * fps_stride_s))
     # cap.grab() (decode-free skip) was tried here to avoid decoding every intermediate
@@ -132,7 +161,7 @@ def run_stream_analysis(source, scene, instruction, duration_s=30, fps_stride_s=
     t_start = datetime.now()
     scale_x = scale_y = None
 
-    for frame_id, t_s, frame in iter_frames(source, fps_stride_s, realtime):
+    for frame_id, t_s, frame in iter_frames(source, fps_stride_s, realtime, max_download_s=duration_s + 5):
         if t_s > duration_s:
             break
         if scale_x is None:

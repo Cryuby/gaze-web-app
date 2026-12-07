@@ -14,14 +14,6 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "gaze_tool"))
 
-# Many hosts 403 the default python-requests/ffmpeg User-Agent as basic bot defense (confirmed
-# via live testing: a plain request got 403, the same request with this header got 200). Set
-# before cv2 (imported transitively via stream/grounding below) ever opens a network URL, since
-# ffmpeg's network option appears to be fixed at its first use in the process.
-BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-              "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
-os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", f"headers;User-Agent: {BROWSER_UA}\r\n")
-
 import streamlit as st
 
 # Streamlit Cloud secrets (set in the app's dashboard, never committed to the repo)
@@ -37,7 +29,7 @@ import hashlib
 
 from analyze import run_analysis
 from gaze_matching import SCENE_DIR, VR_PHASE_DIR, load_box_table, load_gaze
-from stream import run_stream_analysis, resolve_source
+from stream import run_stream_analysis, resolve_source, BROWSER_UA
 
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "gaze_tool_uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -62,11 +54,10 @@ def fetch_video_url(url):
     A local file (not a streamed URL) is what the rest of this pipeline expects anyway, and
     a raw stream URL can expire mid-analysis for a long video.
 
-    Resolves the direct URL via stream.resolve_source (same path the live preview uses) and
-    streams it to disk with requests, instead of yt-dlp's own downloader -- on Streamlit
-    Cloud's IP, yt-dlp's downloader got an HTTPError (403) actually fetching YouTube video
-    bytes, while opening the same resolved URL directly (as cv2 does for the live preview)
-    worked fine."""
+    Resolves the direct URL via stream.resolve_source and streams it to disk with requests
+    (same approach as stream._download_prefix) instead of yt-dlp's own downloader or cv2's
+    network support -- both of those got blocked/failed on this host, while a plain request
+    with a browser User-Agent header succeeded."""
     import requests
     key = hashlib.sha1(url.encode()).hexdigest()[:16]
     existing = list(UPLOAD_DIR.glob(f"url_{key}.*"))
