@@ -321,3 +321,31 @@ with st.container(border=True):
         with st.spinner("Running live preview..."):
             run_stream_analysis(live_url, "live_preview", live_instruction, duration_s=live_duration,
                                  fps_stride_s=1.0, realtime=True, on_update=on_update)
+
+    # ponytail: temporary diagnostic to pin down why cv2.VideoCapture can't open a remote URL
+    # on this host -- remove once the root cause is found and fixed.
+    if st.button("Diagnose video networking"):
+        import cv2, requests
+        test_url = "https://www.w3schools.com/html/mov_bbb.mp4"
+        st.text("cv2 build info (FFMPEG section):")
+        build_info = cv2.getBuildInformation()
+        ffmpeg_lines = [l for l in build_info.splitlines() if "FFMPEG" in l or "GStreamer" in l]
+        st.code("\n".join(ffmpeg_lines) or "(no FFMPEG/GStreamer lines found)")
+
+        st.text(f"requests.get({test_url}, stream=True):")
+        try:
+            r = requests.get(test_url, stream=True, timeout=10)
+            chunk = next(r.iter_content(chunk_size=1024))
+            st.code(f"status={r.status_code} first_chunk_bytes={len(chunk)}")
+        except Exception as e:
+            st.code(f"FAILED: {type(e).__name__}: {e}")
+
+        st.text(f"cv2.VideoCapture({test_url}) default backend:")
+        cap = cv2.VideoCapture(test_url)
+        st.code(f"isOpened={cap.isOpened()}")
+        cap.release()
+
+        st.text(f"cv2.VideoCapture({test_url}, cv2.CAP_FFMPEG) explicit backend:")
+        cap2 = cv2.VideoCapture(test_url, cv2.CAP_FFMPEG)
+        st.code(f"isOpened={cap2.isOpened()}")
+        cap2.release()
