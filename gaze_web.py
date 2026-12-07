@@ -25,8 +25,11 @@ try:
 except Exception:
     pass
 
+import hashlib
+
 from analyze import run_analysis
 from gaze_matching import SCENE_DIR, VR_PHASE_DIR, load_box_table, load_gaze
+from stream import run_stream_analysis
 
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "gaze_tool_uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -43,6 +46,25 @@ def save_upload(uploaded_file):
         with st.spinner(f"Saving {uploaded_file.name}..."):
             dest.write_bytes(uploaded_file.getvalue())
     return dest
+
+
+def fetch_video_url(url):
+    """Downloads a saved (VOD) video URL -- a YouTube link or a direct video URL -- to a
+    local file via yt-dlp, keyed by a hash of the URL so re-running an instruction doesn't
+    re-download. A local file (not a streamed URL) is what the rest of this pipeline
+    expects anyway, and a raw stream URL can expire mid-analysis for a long video."""
+    import yt_dlp
+    key = hashlib.sha1(url.encode()).hexdigest()[:16]
+    existing = list(UPLOAD_DIR.glob(f"url_{key}.*"))
+    if existing:
+        return existing[0]
+    opts = {"format": "bestvideo[ext=mp4]/bestvideo/best",
+            "outtmpl": str(UPLOAD_DIR / f"url_{key}.%(ext)s"), "quiet": True}
+    with st.spinner("Downloading video from URL..."):
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+    matches = list(UPLOAD_DIR.glob(f"url_{key}.*"))
+    return matches[0] if matches else None
 
 PARTICIPANTS = {
     "Participant 1 (ASD group)": VR_PHASE_DIR / "1" / "Participant 1 Eye tracking data.csv",
@@ -186,18 +208,32 @@ has_known_data = bool(scenes)
 with st.container(border=True):
     st.markdown('<div class="step-heading"><span class="num">1</span>Choose what to analyze</div>',
                 unsafe_allow_html=True)
-    if has_known_data:
-        source_mode = st.radio("Video + gaze data source", ["Use a known example", "Upload your own files"],
-                                horizontal=True, label_visibility="collapsed")
-    else:
-        source_mode = "Upload your own files"
+    source_modes = ["Use a known example", "Upload your own files", "Video URL (saved)"] if has_known_data \
+        else ["Upload your own files", "Video URL (saved)"]
+    if not has_known_data:
         st.caption("No bundled example data found on this machine -- upload your own video + gaze CSV below.")
+    source_mode = st.radio("Video + gaze data source", source_modes,
+                            horizontal=True, label_visibility="collapsed")
 
     video_path, gaze_path, scene = None, None, None
     if source_mode == "Use a known example":
         participant_label = st.selectbox("Participant", list(PARTICIPANTS.keys()))
         scene = st.selectbox("Scene", scenes, index=scenes.index("2.1.C") if "2.1.C" in scenes else 0)
         video_path, gaze_path = SCENE_DIR / f"{scene}.mp4", PARTICIPANTS[participant_label]
+    elif source_mode == "Video URL (saved)":
+        video_url = st.text_input("Video URL", placeholder="YouTube link or a direct video URL")
+        gaze_upload = st.file_uploader("Gaze CSV", type=["csv"])
+        if video_url:
+            video_path = fetch_video_url(video_url)
+            if video_path is None:
+                st.error("Couldn't download that URL -- check the link and try again.")
+        if gaze_upload is not None:
+            gaze_path = save_upload(gaze_upload)
+            detected_scenes = sorted(load_gaze(gaze_path)["scene"].dropna().unique())
+            if detected_scenes:
+                scene = st.selectbox("Scene (detected from your gaze file)", detected_scenes)
+            else:
+                st.warning("Couldn't detect a scene name in this gaze file's 'filename' column.")
     else:
         upload_cols = st.columns(2)
         video_upload = upload_cols[0].file_uploader("Scene video", type=["mp4", "mov", "avi", "mkv"])
@@ -235,8 +271,8 @@ with st.container(border=True):
                                      "output you want (percent, heatmap, how many times, how fast).")
     ready = video_path is not None and gaze_path is not None and scene is not None
     run_clicked = st.button("Run analysis", type="primary", width="stretch", disabled=not ready)
-    if not ready and source_mode == "Upload your own files":
-        st.caption("Upload both a video and a gaze CSV to continue.")
+    if not ready and source_mode != "Use a known example":
+        st.caption("Provide both a video and a gaze CSV to continue.")
 
 st.write("")
 st.subheader("Result")
@@ -255,3 +291,25 @@ if run_clicked:
                                 file_name=Path(results["output_json"]).name, mime="application/json")
 else:
     st.info("Upload a video and gaze file, describe what you want to know, and click **Run analysis**.")
+
+st.write("")
+with st.container(border=True):
+    st.markdown(f'{tag("Experimental", "yellow")} &nbsp; **Live stream preview**', unsafe_allow_html=True)
+    st.caption("Points a live video source (a YouTube live stream, or any direct video URL) at the same "
+               "detection pipeline in real time. There's no live eye-tracker connected yet, so gaze here "
+               "is a synthetic fixation/saccade walk -- this proves the live video + detection path works, "
+               "not a real gaze result.")
+    live_url = st.text_input("Live stream URL", key="live_url",
+                              placeholder="YouTube live URL or a direct stream URL")
+    live_instruction = st.text_input("What to look for", key="live_instruction",
+                                      placeholder="e.g. how many times did they look at a person")
+    live_duration = st.slider("Preview duration (seconds)", 5, 60, 20)
+    if st.button("Start live preview", disabled=not (live_url and live_instruction)):
+        placeholder = st.empty()
+
+        def on_update(t_s, text):
+            placeholder.text(text)
+
+        with st.spinner("Running live preview..."):
+            run_stream_analysis(live_url, "live_preview", live_instruction, duration_s=live_duration,
+                                 fps_stride_s=1.0, realtime=True, on_update=on_update)

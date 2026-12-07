@@ -27,9 +27,9 @@ KIND_KEYWORDS = {
 }
 
 TARGET_PATTERNS = [
-    re.compile(r"(?:look(?:ed|ing)?|gaz(?:e|ed|ing)|attention)\s+(?:at|on|towards|to)\s+(?:the\s+)?"
+    re.compile(r"(?:look(?:ed|ing)?|gaz(?:e|ed|ing)|attention)\s+(?:at|on|towards|to)\s+(?:(?:the|an?)\s+)?"
                r"([a-z][a-z \-]*?)(?=[,.]|\s+(?:and|give|after|when|while|during)\b|$)"),
-    re.compile(r"(?:re)?check(?:ed)?\s+(?:the\s+)?"
+    re.compile(r"(?:re)?check(?:ed)?\s+(?:(?:the|an?)\s+)?"
                r"([a-z][a-z \-]*?)(?=[,.]|\s+(?:and|give|after|when|while|during)\b|$)"),
 ]
 

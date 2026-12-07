@@ -41,6 +41,31 @@ def resolve_target(phrase, scene, box_table):
     return None, "open_vocab"
 
 
+def load_yolo_world(phrase, model_name="yolov8s-world.pt"):
+    """Loads YOLO-World once, prompted with `phrase` -- shared by the batch (run_yolo_world)
+    and live-streaming (stream.py) callers so the model is only ever constructed once per phrase."""
+    from ultralytics import YOLO
+    model = YOLO(model_name)
+    model.set_classes([phrase])
+    return model
+
+
+def detect_frame(model, frame, scene, frame_id, phrase, scale_x=1.0, scale_y=1.0):
+    """Runs one already-loaded YOLO-World model over a single frame, returning box rows in the
+    same shape as gaze_matching.load_box_table() (scaled into VIDEO_W/VIDEO_H space by the
+    caller via scale_x/scale_y). Factored out of run_yolo_world so stream.py's live frame loop
+    can call it per-frame without re-looping over a whole video file."""
+    rows = []
+    result = model.predict(frame, verbose=False)[0]
+    for box in result.boxes:
+        x1, y1, x2, y2 = box.xyxy[0].tolist()
+        rows.append(dict(scene=scene, frame_id=frame_id,
+                          box_x1=x1 * scale_x, box_y1=y1 * scale_y,
+                          box_x2=x2 * scale_x, box_y2=y2 * scale_y,
+                          box_confidence=float(box.conf[0]), box_class=phrase))
+    return rows
+
+
 def run_yolo_world(video_path, phrase, scene, fps_stride_s=1.0, model_name="yolov8s-world.pt"):
     """Open-vocabulary detection: samples the video at ~1 frame/fps_stride_s, runs YOLO-World
     prompted with `phrase`, returns a box table in the same shape as gaze_matching.load_box_table().
@@ -50,10 +75,8 @@ def run_yolo_world(video_path, phrase, scene, fps_stride_s=1.0, model_name="yolo
     runs, since decoding a multi-GB video frame-by-frame is the slow part). Box coordinates are
     rescaled to gaze_matching.VIDEO_W/VIDEO_H's fixed space either way, since that's the space
     gaze points get converted into for matching (metrics.py: `FrameX * VIDEO_W`)."""
-    from ultralytics import YOLO
     from gaze_matching import VIDEO_W, VIDEO_H
-    model = YOLO(model_name)
-    model.set_classes([phrase])
+    model = load_yolo_world(phrase, model_name)
 
     cap = cv2.VideoCapture(str(video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -69,13 +92,7 @@ def run_yolo_world(video_path, phrase, scene, fps_stride_s=1.0, model_name="yolo
         if not ok:
             break
         if frame_id % step == 0:
-            result = model.predict(frame, verbose=False)[0]
-            for box in result.boxes:
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-                rows.append(dict(scene=scene, frame_id=frame_id,
-                                  box_x1=x1 * scale_x, box_y1=y1 * scale_y,
-                                  box_x2=x2 * scale_x, box_y2=y2 * scale_y,
-                                  box_confidence=float(box.conf[0]), box_class=phrase))
+            rows.extend(detect_frame(model, frame, scene, frame_id, phrase, scale_x, scale_y))
         frame_id += 1
     cap.release()
     return pd.DataFrame(rows, columns=["scene", "frame_id", "box_x1", "box_y1", "box_x2", "box_y2",

@@ -19,3 +19,4 @@ twelvelabs
 # known closed-vocab classes (i.e. most uploaded-video instructions) fails with
 # ModuleNotFoundError deep inside ultralytics/nn/text_model.py.
 git+https://github.com/openai/CLIP.git
+yt-dlp
